@@ -1,1 +1,32 @@
-{"bin":{"agent-skill-guard":"./src/cli.js"},"description":"Static security scanner for AI agent skills, instructions, hooks, and MCP configurations.","engines":{"node":">=20"},"exports":"./src/index.js","homepage":"https://umisiven.com","keywords":["ai-agents","agent-skills","mcp","security","static-analysis","prompt-injection"],"license":"Apache-2.0","name":"agent-skill-guard","repository":{"type":"git","url":"https://github.com/sivien10969/agent-skill-guard.git"},"scripts":{"scan:malicious":"node ./src/cli.js examples/malicious --format json --fail-on never","scan:safe":"node ./src/cli.js examples/safe --format markdown","test":"node --test"},"type":"module","version":"0.1.0"}
+{
+  "bin": {
+    "agent-skill-guard": "./src/cli.js"
+  },
+  "description": "Static security scanner for AI agent skills, instructions, hooks, and MCP configurations.",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": "./src/index.js",
+  "homepage": "https://umisiven.com",
+  "keywords": [
+    "ai-agents",
+    "agent-skills",
+    "mcp",
+    "security",
+    "static-analysis",
+    "prompt-injection"
+  ],
+  "license": "Apache-2.0",
+  "name": "@sivien10969/agent-skill-guard",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sivien10969/agent-skill-guard.git"
+  },
+  "scripts": {
+    "scan:malicious": "node ./src/cli.js examples/malicious --format json --fail-on never",
+    "scan:safe": "node ./src/cli.js examples/safe --format markdown",
+    "test": "node --test"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}
