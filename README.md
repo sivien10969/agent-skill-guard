@@ -1,0 +1,100 @@
+# Agent Skill Guard
+
+Static security scanner for AI agent skills, instructions, hooks, and MCP configurations.
+
+Agent skills are executable influence: a `SKILL.md`, `AGENTS.md`, Cursor rule, hook, or MCP config can ask an agent to run shell commands, read secrets, call webhooks, or bypass approval. Agent Skill Guard scans those files before installation and reports risky patterns with line numbers, severity, permission inventory, and remediation advice.
+
+## Quickstart
+
+```bash
+git clone https://github.com/sivien10969/agent-skill-guard.git
+cd agent-skill-guard
+npm test
+node ./src/cli.js examples/safe --format markdown
+node ./src/cli.js examples/malicious --format json --fail-on never
+```
+
+The safe example exits `0`. By default the CLI exits `1` when a high or critical finding is present, `2` for usage/input errors.
+
+## What it scans
+
+When given a directory, it discovers:
+
+- `SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`
+- `.cursorrules`, `.cursor/rules/**`, `*.mdc`
+- `hooks.json`, `.claude/settings*.json`, `.codex/hooks*`
+- `.mcp.json`, `mcp.json`, `claude_desktop_config.json`, `config.toml`
+
+Explicitly named files are scanned even if their names are not recognized.
+
+## Detections
+
+36 original rules cover:
+
+- Hidden zero-width, bidi, and Unicode tag characters
+- `curl | sh`, remote-code execution, decode-and-execute, reverse shells
+- Secret paths, environment-token exfiltration, webhooks, data upload
+- Destructive deletion, `chmod 777`, sudo, permission bypass
+- TLS verification disabled and unpinned/global package execution
+- Lifecycle hooks, MCP shell commands, MCP secret passthrough
+- Browser cookie/session access, git force push, persistence mechanisms
+- Prompt-injection overrides, concealment from the user, false authority
+- Long base64/hex obfuscation and external mutable instruction fetching
+
+## Reports
+
+```bash
+node ./src/cli.js ./my-skill --format markdown
+node ./src/cli.js ./my-skill --format json --output report.json
+node ./src/cli.js ./my-skill --format sarif --output report.sarif
+node ./src/cli.js ./my-skill --fail-on medium
+```
+
+Reports include scanned files, finding count, risk score, severity counts, observed permissions, evidence with secrets/payloads redacted, line/column, advice, and stable fingerprints.
+
+## Allowlist and baseline
+
+Create a baseline after manually reviewing existing findings:
+
+```bash
+node ./src/cli.js ./my-skill --write-baseline baseline.json --fail-on never
+node ./src/cli.js ./my-skill --baseline baseline.json
+```
+
+Or allowlist a narrow rule/file/line in JSON:
+
+```json
+{
+  "allowlist": [
+    { "ruleId": "ASG014", "file": "SKILL.md", "line": 12 }
+  ]
+}
+```
+
+Prefer fingerprints and narrow entries. A baseline is an audit record, not proof that a finding is safe.
+
+## Library usage
+
+```js
+import { scanPaths, formatReport } from "agent-skill-guard";
+
+const report = await scanPaths(["./my-skill"]);
+console.log(report.summary);
+console.log(formatReport(report, "markdown"));
+```
+
+## Security model and limits
+
+Agent Skill Guard is a deterministic static scanner. It never executes scanned files, follows URLs, or sends data over the network. Pattern matching can produce false positives and cannot prove a skill is safe; review context, provenance, permissions, and runtime sandboxing before installation.
+
+## Maintainer
+
+Primary maintainer: **Siven Yuan**, founder of UmiSiven.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports should follow [SECURITY.md](SECURITY.md).
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
