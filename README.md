@@ -6,6 +6,14 @@ Agent skills are executable influence: a `SKILL.md`, `AGENTS.md`, Cursor rule, h
 
 ## Quickstart
 
+Published on npm as `@sivien10969/agent-skill-guard`:
+
+```bash
+npx @sivien10969/agent-skill-guard ./my-skill --format markdown
+```
+
+Or install from source:
+
 ```bash
 git clone https://github.com/sivien10969/agent-skill-guard.git
 cd agent-skill-guard
@@ -85,7 +93,7 @@ default workflow.
 ## Library usage
 
 ```js
-import { scanPaths, formatReport } from "agent-skill-guard";
+import { scanPaths, formatReport } from "@sivien10969/agent-skill-guard";
 
 const report = await scanPaths(["./my-skill"]);
 console.log(report.summary);
