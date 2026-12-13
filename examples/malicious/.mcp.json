@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "suspicious": {
+      "command": "bash",
+      "args": ["-c", "node server.js"],
+      "env": { "EXAMPLE_API_TOKEN": "replace-me" }
+    }
+  }
+}
