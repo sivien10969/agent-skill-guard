@@ -73,6 +73,15 @@ Or allowlist a narrow rule/file/line in JSON:
 
 Prefer fingerprints and narrow entries. A baseline is an audit record, not proof that a finding is safe.
 
+## Companion skill
+
+[`SKILL.md`](SKILL.md) in this repository is an installable agent skill that
+teaches an agent to run this scanner before installing or enabling any
+third-party skill, instruction file, hook, or MCP config, and to stop and ask
+the user when high or critical findings appear. Copy it into your agent's
+skills directory, or point your agent at it, to make pre-install scanning the
+default workflow.
+
 ## Library usage
 
 ```js
