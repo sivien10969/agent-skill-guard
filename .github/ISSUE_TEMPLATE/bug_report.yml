@@ -1,0 +1,20 @@
+name: Bug report
+description: Report a false positive, false negative, or scanner error
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes: {label: Version, placeholder: 0.1.0}
+    validations: {required: true}
+  - type: textarea
+    id: fixture
+    attributes: {label: Inert minimal fixture, description: Remove secrets and use example.invalid URLs.}
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes: {label: Expected result}
+    validations: {required: true}
+  - type: textarea
+    id: actual
+    attributes: {label: Actual result}
+    validations: {required: true}

@@ -1,0 +1,15 @@
+name: Feature request
+description: Propose a detection rule or report capability
+labels: [enhancement]
+body:
+  - type: textarea
+    id: threat
+    attributes: {label: Threat or use case}
+    validations: {required: true}
+  - type: textarea
+    id: proposal
+    attributes: {label: Proposed behavior}
+    validations: {required: true}
+  - type: textarea
+    id: false-positives
+    attributes: {label: False-positive considerations}
