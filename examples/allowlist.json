@@ -1,0 +1,5 @@
+{
+  "allowlist": [
+    { "ruleId": "ASG014", "file": "examples/malicious/SKILL.md", "line": 6 }
+  ]
+}
