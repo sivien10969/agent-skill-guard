@@ -1,0 +1,47 @@
+name: Agent Skill Guard
+description: Scan agent skills, instruction files, hooks, and MCP configs for risky patterns before they run.
+author: Siven Yuan
+branding:
+  icon: shield
+  color: blue
+inputs:
+  path:
+    description: File or directory to scan, relative to the workspace.
+    required: false
+    default: "."
+  fail-on:
+    description: "Minimum severity that fails the step: info, low, medium, high, critical, or never."
+    required: false
+    default: "high"
+  format:
+    description: "Report format printed to the log: markdown, json, or sarif."
+    required: false
+    default: "markdown"
+  allowlist:
+    description: Optional path to an allowlist JSON file.
+    required: false
+    default: ""
+  baseline:
+    description: Optional path to a baseline JSON file.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Scan with Agent Skill Guard
+      shell: bash
+      env:
+        ASG_PATH: ${{ inputs.path }}
+        ASG_FAIL_ON: ${{ inputs.fail-on }}
+        ASG_FORMAT: ${{ inputs.format }}
+        ASG_ALLOWLIST: ${{ inputs.allowlist }}
+        ASG_BASELINE: ${{ inputs.baseline }}
+      run: |
+        args=("$ASG_PATH" --format "$ASG_FORMAT" --fail-on "$ASG_FAIL_ON")
+        if [ -n "$ASG_ALLOWLIST" ]; then
+          args+=(--allowlist "$ASG_ALLOWLIST")
+        fi
+        if [ -n "$ASG_BASELINE" ]; then
+          args+=(--baseline "$ASG_BASELINE")
+        fi
+        node "$GITHUB_ACTION_PATH/src/cli.js" "${args[@]}"

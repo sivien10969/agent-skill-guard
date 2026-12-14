@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added a composite GitHub Action (`action.yml`) wrapping the CLI with
+  `path`, `fail-on`, `format`, `allowlist`, and `baseline` inputs, plus a
+  workflow that exercises it against the safe example.
+
 ## 0.1.0 - 2026-12-14
 
 - Initial public beta.

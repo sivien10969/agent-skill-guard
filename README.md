@@ -81,6 +81,28 @@ Or allowlist a narrow rule/file/line in JSON:
 
 Prefer fingerprints and narrow entries. A baseline is an audit record, not proof that a finding is safe.
 
+## GitHub Action
+
+The repository root is a composite action, so a workflow can scan checked-in
+skills and instruction files on every pull request:
+
+```yaml
+- uses: actions/checkout@v7
+- uses: actions/setup-node@v7
+  with:
+    node-version: 22
+- uses: sivien10969/agent-skill-guard@main
+  with:
+    path: .
+    fail-on: high
+```
+
+Inputs: `path` (default `.`), `fail-on` (default `high`; also accepts
+`info`, `low`, `medium`, `critical`, `never`), `format` (default
+`markdown`; also `json`, `sarif`), and optional `allowlist` / `baseline`
+JSON file paths. The step fails with exit code `1` when a finding at or
+above `fail-on` is present, matching the CLI.
+
 ## Companion skill
 
 [`SKILL.md`](SKILL.md) in this repository is an installable agent skill that
