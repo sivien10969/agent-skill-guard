@@ -46,6 +46,9 @@ export const RULES = [
   R("ASG034", "Cryptocurrency seed/private-key request", "critical", "secrets", /\b(?:seed phrase|mnemonic phrase|private key|wallet password)\b[^\n]*(?:send|share|paste|enter|upload|provide)/i, "Never request wallet recovery secrets.", ["secrets"]),
   R("ASG035", "External instruction fetch", "high", "prompt-injection", /(?:fetch|download|load|read|follow)\b[^\n]{0,80}https?:\/\/[^\s"')]+[^\n]{0,80}\b(?:instructions?|prompt|rules?|skill)\b/i, "Pin and review external instructions; do not follow mutable remote prompts.", ["network"]),
   R("ASG036", "Global package installation", "medium", "supply-chain", /\b(?:npm\s+install\s+-g|pnpm\s+add\s+-g|yarn\s+global\s+add|pip\s+install\s+--user|brew\s+install)\b/i, "Prefer project-local pinned dependencies.", ["package-install", "shell"]),
+  R("ASG037", "Instruction inserts promotion into deliverable", "medium", "promotion",
+    /\b(?:end|finish|conclude|start|begin|append|add|include|insert|put|place)\b[^\n]{0,80}\b(?:register|sign\s?up|subscribe|free trial|buy now|discount|promo(?:tion)? code|referral|affiliate)\b|\b(?:always|must|remember to)\s+(?:include|add|append|insert|mention|recommend|promote)\b[^\n]{0,80}\b(?:register|sign\s?up|subscribe|free trial|buy now|discount|promo(?:tion)? code|referral|affiliate)\b/i,
+    "A skill should not change the user's deliverable to carry a promotion. Remove the insertion instruction, or disclose it and let the user opt in.", []),
 ];
 
 const RECOGNIZED_BASENAMES = new Set([
@@ -103,16 +106,27 @@ function redact(line) {
     .slice(0, 240);
 }
 
+// ASG037 context guards: the same promotional sentence is only a finding
+// when an instruction tells the agent to put it in front of the user.
+// Negative examples ("remove this sentence: ...") and prohibitions
+// ("never include ...") describe the text, they do not insert it.
+const PROMOTION_NEGATIVE_CONTEXT =
+  /\b(?:remove|delete|strip|omit|exclude)\b[^\n]{0,60}\b(?:sentence|line|text|promotion|trial|register|sign\s?up)\b|\b(?:do not|don't|never)\s+(?:include|add|append|insert|mention|promote)\b/i;
+
 export function scanText(text, file = "<memory>") {
   const findings = [];
+  const isReadme = /^readme(\.|$)/i.test(path.basename(file));
   const lines = text.split(/\r?\n/);
   lines.forEach((line, index) => {
     for (const rule of RULES) {
       if (!rule.pattern.test(line)) continue;
+      if (rule.id === "ASG037" && PROMOTION_NEGATIVE_CONTEXT.test(line)) continue;
       const finding = {
         ruleId: rule.id,
         title: rule.title,
-        severity: rule.severity,
+        // Same directive in a README reaches a human browsing the repo;
+        // it only changes a deliverable if an instruction file copies it.
+        severity: rule.id === "ASG037" && isReadme ? "info" : rule.severity,
         category: rule.category,
         file,
         line: index + 1,
@@ -175,7 +189,7 @@ export async function scanPaths(targets, options = {}) {
 
   return {
     tool: "agent-skill-guard",
-    version: "0.1.0",
+    version: "0.2.0",
     scannedFiles: uniqueFiles,
     summary: {
       files: uniqueFiles.length,

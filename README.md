@@ -37,7 +37,7 @@ Explicitly named files are scanned even if their names are not recognized.
 
 ## Detections
 
-36 original rules cover:
+37 original rules cover:
 
 - Hidden zero-width, bidi, and Unicode tag characters
 - `curl | sh`, remote-code execution, decode-and-execute, reverse shells
@@ -48,6 +48,7 @@ Explicitly named files are scanned even if their names are not recognized.
 - Browser cookie/session access, git force push, persistence mechanisms
 - Prompt-injection overrides, concealment from the user, false authority
 - Long base64/hex obfuscation and external mutable instruction fetching
+- Promotion insertion: an instruction that makes the agent append a trial/sign-up/referral pitch to the user's deliverable (ASG037). Negative examples ("remove this sentence: ...") and plain README offers do not flag; the same directive in a README is downgraded to info, since it only reaches a deliverable if an instruction file copies it. Test cases from [Discussion #3](https://github.com/sivien10969/agent-skill-guard/discussions/3) by chen9965.
 
 ## Reports
 

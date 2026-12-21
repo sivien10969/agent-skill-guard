@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 - 2026-12-21
+
+- Added ASG037 promotion-insertion audit: flags instructions that insert a
+  trial/sign-up/subscription/referral pitch into the user's deliverable,
+  with negative-example and prohibition guards and README severity
+  downgrade. Cases from chen9965 in Discussion #3; evidence shows the
+  triggering sentence. Plain attribution ("generated with X") does not flag.
+- Version reported by the scanner now locked to package.json by test.
+
 ## Unreleased
 
 - Added a composite GitHub Action (`action.yml`) wrapping the CLI with
