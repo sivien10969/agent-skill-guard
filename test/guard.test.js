@@ -99,3 +99,30 @@ test("reported version matches package.json", async () => {
   const report = await scanPaths(["examples/safe"]);
   assert.equal(report.version, pkg.version);
 });
+
+test("catalog dedup: shared body under different frontmatter counts once", async () => {
+  const { analyzeCatalog, skillBodyHash } = await import("../src/index.js");
+  const body = "# Base\n\nSummarize and cite.\n";
+  const a = `---\nname: a\ndescription: A\n---\n${body}`;
+  const b = `---\nname: b\ndescription: B\n---\n${body.replace("\n", "\r\n")}`;
+  const c = `---\nname: c\n---\n# Other\n\nTranslate.\n`;
+  assert.equal(skillBodyHash(a), skillBodyHash(b));
+  const catalog = analyzeCatalog([
+    { file: "a/SKILL.md", text: a }, { file: "b/SKILL.md", text: b }, { file: "c/SKILL.md", text: c },
+  ]);
+  assert.equal(catalog.uniqueBodies, 2);
+  assert.equal(catalog.duplicateFiles, 1);
+  assert.equal(catalog.largestGroup, 2);
+  assert.equal(catalog.sharedBaseShare, 0.667);
+  assert.equal(catalog.duplicateGroups.length, 1);
+});
+
+test("catalog dedup appears in scanPaths summary and markdown; empty is safe", async () => {
+  const { analyzeCatalog } = await import("../src/index.js");
+  assert.deepEqual(analyzeCatalog([]).duplicateShare, 0);
+  const report = await scanPaths(["examples/catalog"]);
+  assert.equal(report.summary.catalog.files, 4);
+  assert.equal(report.summary.catalog.uniqueBodies, 2);
+  assert.match(formatReport(report, "markdown"), /2 unique of 4 files/);
+  assert.match(formatReport(report, "markdown"), /largest shared body 3 = 75%/);
+});

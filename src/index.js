@@ -158,15 +158,55 @@ function isSuppressed(finding, suppressions) {
   });
 }
 
+
+// Catalog dedup: a skill catalog can advertise N skills while most of them
+// share one copied body under different names/descriptions. Hash the body
+// (frontmatter stripped, whitespace normalized) so coverage claims can be
+// checked by content, not by name.
+export function normalizeSkillBody(text) {
+  let body = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  body = body.replace(/^---\n[\s\S]*?\n---\n?/, "");
+  return body.split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+export function skillBodyHash(text) {
+  return createHash("sha256").update(normalizeSkillBody(text)).digest("hex").slice(0, 16);
+}
+export function analyzeCatalog(entries) {
+  const byHash = new Map();
+  for (const { file, text } of entries) {
+    const hash = skillBodyHash(text);
+    if (!byHash.has(hash)) byHash.set(hash, []);
+    byHash.get(hash).push(file);
+  }
+  const groups = [...byHash.entries()]
+    .map(([hash, files]) => ({ hash, count: files.length, files: [...files].sort() }))
+    .sort((a, b) => b.count - a.count || a.hash.localeCompare(b.hash));
+  const files = entries.length;
+  const uniqueBodies = groups.length;
+  const duplicateFiles = files - uniqueBodies;
+  const largest = groups[0]?.count ?? 0;
+  const round = (n) => Math.round(n * 1000) / 1000;
+  return {
+    files, uniqueBodies, duplicateFiles,
+    duplicateShare: files ? round(duplicateFiles / files) : 0,
+    largestGroup: largest,
+    sharedBaseShare: files ? round(largest / files) : 0,
+    duplicateGroups: groups.filter((g) => g.count > 1),
+  };
+}
+
 export async function scanPaths(targets, options = {}) {
   const files = [];
   for (const target of targets) await collect(target, true, files);
   const uniqueFiles = [...new Set(files)].sort();
   let findings = [];
+  const catalogEntries = [];
   for (const file of uniqueFiles) {
     const text = await readFile(file, "utf8");
+    catalogEntries.push({ file, text });
     findings.push(...scanText(text, file));
   }
+  const catalog = analyzeCatalog(catalogEntries);
   const suppressions = [
     ...normalizeSuppressions(options.allowlist),
     ...normalizeSuppressions(options.baseline),
@@ -189,7 +229,7 @@ export async function scanPaths(targets, options = {}) {
 
   return {
     tool: "agent-skill-guard",
-    version: "0.2.0",
+    version: "0.3.0",
     scannedFiles: uniqueFiles,
     summary: {
       files: uniqueFiles.length,
@@ -199,6 +239,7 @@ export async function scanPaths(targets, options = {}) {
       risk,
       bySeverity,
       permissions: [...permissions].sort(),
+      catalog,
     },
     findings,
     suppressed,
@@ -214,8 +255,17 @@ export function toMarkdown(report) {
     `- Suppressed: ${report.summary.suppressed}`,
     `- Risk: **${report.summary.risk}** (score ${report.summary.score})`,
     `- Permissions observed: ${report.summary.permissions.join(", ") || "none"}`,
+    ...(report.summary.catalog ? [
+      `- Catalog bodies: ${report.summary.catalog.uniqueBodies} unique of ${report.summary.catalog.files} files` +
+        ` (${report.summary.catalog.duplicateFiles} duplicates, largest shared body ${report.summary.catalog.largestGroup}` +
+        ` = ${Math.round(report.summary.catalog.sharedBaseShare * 100)}%)`,
+    ] : []),
     "",
   ];
+  for (const group of report.summary.catalog?.duplicateGroups ?? []) {
+    lines.push(`Duplicate body \`${group.hash}\` shared by ${group.count} files:`, "",
+      ...group.files.map((f) => `- \`${f}\``), "");
+  }
   if (!report.findings.length) lines.push("No findings.", "");
   for (const finding of report.findings) {
     lines.push(

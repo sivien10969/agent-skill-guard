@@ -19,6 +19,7 @@ for (let i = 0; i < args.length; i += 1) {
   else if (arg === "--baseline") options.baselinePath = next();
   else if (arg === "--write-baseline") options.writeBaselinePath = next();
   else if (arg === "--output" || arg === "-o") options.outputPath = next();
+  else if (arg === "--max-duplicate-share") options.maxDuplicateShare = Number(next());
   else if (arg.startsWith("-")) throw new Error(`Unknown option: ${arg}`);
   else targets.push(arg);
 }
@@ -36,6 +37,7 @@ Options:
   --baseline <file.json>
   --write-baseline <file.json>
   --output <file>
+  --max-duplicate-share <0..1>  fail if duplicate-body share exceeds this
   -h, --help`);
   process.exit(options.help ? 0 : 2);
 }
@@ -58,6 +60,12 @@ try {
   if (options.outputPath) await writeFile(options.outputPath, output);
   else process.stdout.write(output);
 
+  if (options.maxDuplicateShare !== undefined) {
+    if (!(options.maxDuplicateShare >= 0 && options.maxDuplicateShare <= 1)) {
+      throw new Error(`Invalid --max-duplicate-share value: ${options.maxDuplicateShare}`);
+    }
+    if (report.summary.catalog.duplicateShare > options.maxDuplicateShare) process.exit(1);
+  }
   if (options.failOn !== "never") {
     const threshold = SEVERITY_ORDER.indexOf(options.failOn);
     if (threshold < 0) throw new Error(`Invalid --fail-on value: ${options.failOn}`);

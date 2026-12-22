@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0 - 2026-12-22
+
+- Catalog dedup by content hash: reports now include `summary.catalog`
+  (unique bodies, duplicate files/share, largest shared body and its share,
+  duplicate groups with hashes). Bodies are hashed after stripping YAML
+  frontmatter and normalizing whitespace, so skills that differ only in
+  name/description count once. Markdown reports list each duplicate group.
+- New CLI gate `--max-duplicate-share <0..1>` exits 1 when the
+  duplicate-body share exceeds the threshold.
+- New `examples/catalog/` fixture (4 skills, 2 unique bodies, largest
+  shared body 3 = 75%) and `npm run scan:catalog`.
+
 ## 0.2.0 - 2026-12-21
 
 - Added ASG037 promotion-insertion audit: flags instructions that insert a

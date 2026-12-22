@@ -61,6 +61,25 @@ node ./src/cli.js ./my-skill --fail-on medium
 
 Reports include scanned files, finding count, risk score, severity counts, observed permissions, evidence with secrets/payloads redacted, line/column, advice, and stable fingerprints.
 
+## Catalog dedup: how many skills are actually distinct?
+
+A catalog can advertise dozens of skills while most share one copied body
+under different names and descriptions. Every report therefore includes
+`summary.catalog`: each file's body is hashed (YAML frontmatter stripped,
+whitespace normalized), and the report counts unique bodies, duplicate
+files, and the largest shared body as a share of the catalog.
+
+```bash
+node ./src/cli.js examples/catalog --format markdown --fail-on never
+# Catalog bodies: 2 unique of 4 files (2 duplicates, largest shared body 3 = 75%)
+node ./src/cli.js ./skills --max-duplicate-share 0.25   # CI gate, exit 1 above 25%
+```
+
+Dedup is by content, not by name: two skills with different `name:` /
+`description:` frontmatter but the same body count once. It measures
+distinct coverage, not quality — a shared base can be legitimate, but the
+denominator should be stated honestly.
+
 ## Allowlist and baseline
 
 Create a baseline after manually reviewing existing findings:
