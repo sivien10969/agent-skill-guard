@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0 - 2026-12-23
+
+- Opt-in skill reliability lint (`--check-reliability`, library option
+  `{ reliability: true }`): ASG038 no stop condition, ASG039 no escalation
+  path to a human, ASG040 no `last_verified` date, ASG041 stale verification
+  (default > 180 days, `--max-skill-age-days`), ASG042 invalid/future date.
+  Reports gain `summary.reliability`; `--now YYYY-MM-DD` pins the reference
+  date for reproducible CI. Default security scan unchanged.
+- New `examples/reliability/` fixture (fresh/stale/undated) and
+  `npm run scan:reliability`.
+
 ## 0.3.0 - 2026-12-22
 
 - Catalog dedup by content hash: reports now include `summary.catalog`

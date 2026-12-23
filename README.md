@@ -37,7 +37,7 @@ Explicitly named files are scanned even if their names are not recognized.
 
 ## Detections
 
-37 original rules cover:
+37 security rules cover:
 
 - Hidden zero-width, bidi, and Unicode tag characters
 - `curl | sh`, remote-code execution, decode-and-execute, reverse shells
@@ -79,6 +79,30 @@ Dedup is by content, not by name: two skills with different `name:` /
 `description:` frontmatter but the same body count once. It measures
 distinct coverage, not quality — a shared base can be legitimate, but the
 denominator should be stated honestly.
+
+## Skill reliability lint: stop condition, escalation, freshness
+
+A skill can pass every security rule and still fail in production: no stop
+condition means the agent loops until the budget dies, no escalation path
+means it guesses instead of asking, and a stale `last_verified` date means
+its instructions may describe an API that no longer exists. Opt in with
+`--check-reliability` (the default security scan is unchanged):
+
+```bash
+node ./src/cli.js examples/reliability --check-reliability --now 2026-12-23 --fail-on never
+# Skill reliability: 3 SKILL.md checked, 2 without stop condition,
+# 2 without escalation, 1 undated, 1 stale (> 180 days), 0 invalid date
+```
+
+Rules ASG038-ASG042 check each `SKILL.md` for a stop condition
+(`stop_when`, termination/completion criteria, or a max steps/attempts
+budget), an escalation path (ask the user, human review, hand off), and a
+`last_verified: YYYY-MM-DD` frontmatter date that is real, not in the
+future, and no older than `--max-skill-age-days` (default 180). Pin `--now`
+in CI so freshness results are reproducible. Findings flow through the same
+`--fail-on`, allowlist/baseline, JSON, Markdown, and SARIF paths as the
+security rules. This is a wording lint, not proof the skill works: it checks
+that the contract is stated, and the date is when you last re-tested it.
 
 ## Allowlist and baseline
 

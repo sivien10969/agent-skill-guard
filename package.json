@@ -2,7 +2,7 @@
   "bin": {
     "agent-skill-guard": "./src/cli.js"
   },
-  "description": "Static security scanner for AI agent skills, instructions, hooks, and MCP configurations, with content-hash catalog dedup (shared-body detection).",
+  "description": "Static security scanner for AI agent skills, instructions, hooks, and MCP configurations, with content-hash catalog dedup and opt-in skill reliability lint (stop condition, escalation, freshness).",
   "engines": {
     "node": ">=20"
   },
@@ -26,8 +26,9 @@
     "scan:malicious": "node ./src/cli.js examples/malicious --format json --fail-on never",
     "scan:safe": "node ./src/cli.js examples/safe --format markdown",
     "test": "node --test",
-    "scan:catalog": "node ./src/cli.js examples/catalog --format markdown --fail-on never"
+    "scan:catalog": "node ./src/cli.js examples/catalog --format markdown --fail-on never",
+    "scan:reliability": "node ./src/cli.js examples/reliability --format markdown --fail-on never --check-reliability --now 2026-12-23"
   },
   "type": "module",
-  "version": "0.3.0"
+  "version": "0.4.0"
 }

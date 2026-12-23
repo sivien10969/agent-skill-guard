@@ -20,6 +20,9 @@ for (let i = 0; i < args.length; i += 1) {
   else if (arg === "--write-baseline") options.writeBaselinePath = next();
   else if (arg === "--output" || arg === "-o") options.outputPath = next();
   else if (arg === "--max-duplicate-share") options.maxDuplicateShare = Number(next());
+  else if (arg === "--check-reliability") options.reliability = true;
+  else if (arg === "--max-skill-age-days") { options.reliability = true; options.maxSkillAgeDays = Number(next()); }
+  else if (arg === "--now") options.now = next();
   else if (arg.startsWith("-")) throw new Error(`Unknown option: ${arg}`);
   else targets.push(arg);
 }
@@ -38,6 +41,9 @@ Options:
   --write-baseline <file.json>
   --output <file>
   --max-duplicate-share <0..1>  fail if duplicate-body share exceeds this
+  --check-reliability           also lint SKILL.md stop condition, escalation, freshness
+  --max-skill-age-days <days>   stale threshold for last_verified (default 180, implies --check-reliability)
+  --now <YYYY-MM-DD>            reference date for freshness (default: today; pin it in CI)
   -h, --help`);
   process.exit(options.help ? 0 : 2);
 }
@@ -45,6 +51,12 @@ Options:
 try {
   if (options.allowlistPath) options.allowlist = JSON.parse(await readFile(options.allowlistPath, "utf8"));
   if (options.baselinePath) options.baseline = JSON.parse(await readFile(options.baselinePath, "utf8"));
+  if (options.maxSkillAgeDays !== undefined && !(options.maxSkillAgeDays >= 0)) {
+    throw new Error(`Invalid --max-skill-age-days value: ${options.maxSkillAgeDays}`);
+  }
+  if (options.now !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(options.now)) {
+    throw new Error(`Invalid --now value (want YYYY-MM-DD): ${options.now}`);
+  }
   const report = await scanPaths(targets, options);
 
   if (options.writeBaselinePath) {

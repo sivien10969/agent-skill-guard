@@ -195,17 +195,89 @@ export function analyzeCatalog(entries) {
   };
 }
 
+
+// Reliability lint (opt-in): a skill can be free of malicious patterns and
+// still be unusable in production -- no stop condition means the agent loops
+// until the budget dies, no escalation path means it guesses instead of
+// asking, and a stale last-verified date means its instructions may describe
+// an API that no longer exists. These are document-level checks, so they
+// only run when the caller opts in ({ reliability: true } /
+// --check-reliability); the default security scan is unchanged.
+export const RELIABILITY_RULES = [
+  { id: "ASG038", title: "Skill has no stop condition", severity: "medium", category: "reliability",
+    advice: "State when to stop: a stop_when / termination condition, completion criteria, or a max steps/attempts budget. Without one the agent decides on its own when to quit -- or never does." },
+  { id: "ASG039", title: "Skill has no escalation path to a human", severity: "low", category: "reliability",
+    advice: "Say what to do when stuck or unsure: ask the user, request human review/approval, or hand off. Silence here turns uncertainty into guessing." },
+  { id: "ASG040", title: "Skill has no last-verified date", severity: "low", category: "reliability",
+    advice: "Add last_verified: YYYY-MM-DD to the frontmatter and update it when the skill is re-tested against its minimal task set. Undated skills cannot be told apart from abandoned ones." },
+  { id: "ASG041", title: "Skill verification is stale", severity: "medium", category: "reliability",
+    advice: "Re-run the skill against its minimal task set and refresh last_verified, or retire it. Stale instructions silently describe tools and APIs that may have changed." },
+  { id: "ASG042", title: "Skill last-verified date is invalid or in the future", severity: "medium", category: "reliability",
+    advice: "Use a real past date in YYYY-MM-DD form. A future or unparseable verification date is worse than none: it looks checked when it is not." },
+];
+
+const STOP_CONDITION = /stop[_ -]?when|stop(?:ping)? condition|termination condition|terminate when|stop after|stop if|done when|completion criteria|success criteria|max(?:imum)?[_ -]?(?:steps|iterations|attempts|retries)|step budget|iteration limit|attempt limit|停止条件|终止条件|完成标准|最多\s*\d+\s*(?:步|次|轮)/i;
+const ESCALATION = /escalat|ask\s+(?:the\s+)?user|stop\s+and\s+ask|hand ?off to (?:a )?human|human\s+(?:review|approval|in\s+the\s+loop)|request (?:human )?(?:review|approval)|confirm\s+with\s+(?:the\s+)?user|请示|人工(?:确认|审核|介入)|升级给人|询问用户/i;
+const VERIFIED_DATE = /^\s*(?:last[_-]?verified|verified[_-]?at|last[_-]?reviewed|reviewed[_-]?at)\s*:\s*["']?(\d{4}-\d{2}-\d{2})["']?\s*$/im;
+
+export function analyzeReliability(text, file = "<memory>", options = {}) {
+  const maxAgeDays = options.maxSkillAgeDays ?? 180;
+  const now = options.now ? new Date(`${options.now}T00:00:00Z`) : new Date();
+  const hasStopCondition = STOP_CONDITION.test(text);
+  const hasEscalation = ESCALATION.test(text);
+  const match = text.match(VERIFIED_DATE);
+  let lastVerified = null, ageDays = null, dateState = "missing";
+  if (match) {
+    lastVerified = match[1];
+    const parsed = new Date(`${lastVerified}T00:00:00Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== lastVerified) dateState = "invalid";
+    else {
+      ageDays = Math.floor((now - parsed) / 86400000);
+      dateState = ageDays < 0 ? "future" : ageDays > maxAgeDays ? "stale" : "fresh";
+    }
+  }
+  const findings = [];
+  const add = (rule, evidence) => {
+    const finding = { ruleId: rule.id, title: rule.title, severity: rule.severity,
+      category: rule.category, file, line: 1, column: 1, evidence, advice: rule.advice, permissions: [] };
+    finding.fingerprint = fingerprint(finding);
+    findings.push(finding);
+  };
+  const byId = Object.fromEntries(RELIABILITY_RULES.map((r) => [r.id, r]));
+  if (!hasStopCondition) add(byId.ASG038, "No stop_when / termination condition / step budget found in SKILL.md");
+  if (!hasEscalation) add(byId.ASG039, "No ask-the-user / human-review / escalation instruction found in SKILL.md");
+  if (dateState === "missing") add(byId.ASG040, "No last_verified date in frontmatter");
+  if (dateState === "stale") add(byId.ASG041, `last_verified ${lastVerified} is ${ageDays} days old (limit ${maxAgeDays})`);
+  if (dateState === "invalid" || dateState === "future") add(byId.ASG042, `last_verified ${lastVerified} is ${dateState}`);
+  return { file, hasStopCondition, hasEscalation, lastVerified, ageDays, dateState, findings };
+}
+
 export async function scanPaths(targets, options = {}) {
   const files = [];
   for (const target of targets) await collect(target, true, files);
   const uniqueFiles = [...new Set(files)].sort();
   let findings = [];
   const catalogEntries = [];
+  const reliabilityEntries = [];
   for (const file of uniqueFiles) {
     const text = await readFile(file, "utf8");
     catalogEntries.push({ file, text });
     findings.push(...scanText(text, file));
+    if (options.reliability && path.basename(file).toLowerCase() === "skill.md") {
+      const entry = analyzeReliability(text, file, options);
+      reliabilityEntries.push(entry);
+      findings.push(...entry.findings);
+    }
   }
+  const reliability = options.reliability ? {
+    skills: reliabilityEntries.length,
+    missingStopCondition: reliabilityEntries.filter((e) => !e.hasStopCondition).length,
+    missingEscalation: reliabilityEntries.filter((e) => !e.hasEscalation).length,
+    undated: reliabilityEntries.filter((e) => e.dateState === "missing").length,
+    stale: reliabilityEntries.filter((e) => e.dateState === "stale").length,
+    invalidDate: reliabilityEntries.filter((e) => e.dateState === "invalid" || e.dateState === "future").length,
+    maxSkillAgeDays: options.maxSkillAgeDays ?? 180,
+  } : undefined;
   const catalog = analyzeCatalog(catalogEntries);
   const suppressions = [
     ...normalizeSuppressions(options.allowlist),
@@ -229,7 +301,7 @@ export async function scanPaths(targets, options = {}) {
 
   return {
     tool: "agent-skill-guard",
-    version: "0.3.0",
+    version: "0.4.0",
     scannedFiles: uniqueFiles,
     summary: {
       files: uniqueFiles.length,
@@ -240,6 +312,7 @@ export async function scanPaths(targets, options = {}) {
       bySeverity,
       permissions: [...permissions].sort(),
       catalog,
+      ...(reliability ? { reliability } : {}),
     },
     findings,
     suppressed,
@@ -255,6 +328,13 @@ export function toMarkdown(report) {
     `- Suppressed: ${report.summary.suppressed}`,
     `- Risk: **${report.summary.risk}** (score ${report.summary.score})`,
     `- Permissions observed: ${report.summary.permissions.join(", ") || "none"}`,
+    ...(report.summary.reliability ? [
+      `- Skill reliability: ${report.summary.reliability.skills} SKILL.md checked, ` +
+        `${report.summary.reliability.missingStopCondition} without stop condition, ` +
+        `${report.summary.reliability.missingEscalation} without escalation, ` +
+        `${report.summary.reliability.undated} undated, ${report.summary.reliability.stale} stale ` +
+        `(> ${report.summary.reliability.maxSkillAgeDays} days), ${report.summary.reliability.invalidDate} invalid date`,
+    ] : []),
     ...(report.summary.catalog ? [
       `- Catalog bodies: ${report.summary.catalog.uniqueBodies} unique of ${report.summary.catalog.files} files` +
         ` (${report.summary.catalog.duplicateFiles} duplicates, largest shared body ${report.summary.catalog.largestGroup}` +

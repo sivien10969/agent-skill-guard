@@ -126,3 +126,42 @@ test("catalog dedup appears in scanPaths summary and markdown; empty is safe", a
   assert.match(formatReport(report, "markdown"), /2 unique of 4 files/);
   assert.match(formatReport(report, "markdown"), /largest shared body 3 = 75%/);
 });
+
+test("reliability lint is opt-in and does not change the default scan", async () => {
+  const plain = await scanPaths(["examples/reliability"]);
+  assert.equal(plain.summary.findings, 0);
+  assert.equal(plain.summary.reliability, undefined);
+  const checked = await scanPaths(["examples/reliability"], { reliability: true, now: "2026-12-23" });
+  assert.deepEqual(checked.summary.reliability, {
+    skills: 3, missingStopCondition: 2, missingEscalation: 2,
+    undated: 1, stale: 1, invalidDate: 0, maxSkillAgeDays: 180,
+  });
+  assert.match(formatReport(checked, "markdown"), /2 without stop condition/);
+  assert.match(formatReport(checked, "markdown"), /707 days old/);
+});
+
+test("reliability: fresh complete skill passes, stale/invalid/future dates flag", async () => {
+  const { analyzeReliability } = await import("../src/index.js");
+  const good = "---\nname: g\nlast_verified: 2026-12-20\n---\nStop when done; max_steps: 5. Ask the user if unsure.\n";
+  assert.deepEqual(analyzeReliability(good, "SKILL.md", { now: "2026-12-23" }).findings, []);
+  const stale = analyzeReliability(good.replace("2026-12-20", "2025-01-15"), "SKILL.md", { now: "2026-12-23" });
+  assert.deepEqual(stale.findings.map((f) => f.ruleId), ["ASG041"]);
+  assert.equal(stale.ageDays, 707);
+  // A wider budget makes the same date fresh again.
+  assert.deepEqual(
+    analyzeReliability(good.replace("2026-12-20", "2025-01-15"), "SKILL.md", { now: "2026-12-23", maxSkillAgeDays: 900 }).findings,
+    [],
+  );
+  for (const bad of ["2027-01-01", "2026-02-30"]) {
+    const entry = analyzeReliability(good.replace("2026-12-20", bad), "SKILL.md", { now: "2026-12-23" });
+    assert.deepEqual(entry.findings.map((f) => f.ruleId), ["ASG042"], bad);
+  }
+});
+
+test("reliability: missing pieces flag separately, Chinese wording counts", async () => {
+  const { analyzeReliability } = await import("../src/index.js");
+  const bare = analyzeReliability("# Skill\n\nDo the thing.\n", "SKILL.md", { now: "2026-12-23" });
+  assert.deepEqual(bare.findings.map((f) => f.ruleId), ["ASG038", "ASG039", "ASG040"]);
+  const zh = "---\nlast_verified: 2026-12-01\n---\n停止条件：全部条目处理完；最多 10 步。不确定时询问用户。\n";
+  assert.deepEqual(analyzeReliability(zh, "SKILL.md", { now: "2026-12-23" }).findings, []);
+});
