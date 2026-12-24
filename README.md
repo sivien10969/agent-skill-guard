@@ -85,6 +85,36 @@ named `install*`/`setup*`/`bootstrap*`, and binary-extension payloads join
 the instruction files. Findings flow through the same `--fail-on`,
 allowlist/baseline, JSON, Markdown, and SARIF paths.
 
+## Trust boundary and catalog identity (ASG047-ASG049)
+
+Large skill catalogs are installed wholesale, and two failure modes only
+appear at that scale. First, a skill can feed third-party text — web
+pages, PR/issue bodies, CI logs, subagent lookups against primary
+sources — to the agent without ever saying that text is untrusted data,
+so instructions embedded in it ride along as if the user wrote them.
+Second, catalog identity: two different bodies claiming one frontmatter
+`name:` (which one loads depends on installer order), and symlinks that
+escape the package a reviewer actually saw.
+
+- **ASG047** `SKILL.md` consumes external content (web search, fetched
+  pages, PR/issue text, logs, primary-source research) with no
+  untrusted-data boundary stated anywhere in the file
+- **ASG048** duplicate skill name with different bodies (name shadowing);
+  the same name with an identical body is a copy, not a shadow
+- **ASG049** symlink resolving outside the scanned package or absolute
+  (critical when it points at credential paths); links are reported,
+  never followed
+
+```bash
+node ./src/cli.js examples/catalog-identity --format markdown --fail-on never
+# Trust boundary: 1 of 3 SKILL.md consume external content, 1 without an
+# untrusted-data boundary; 1 shadowed skill name(s), 0 escaping symlink(s)
+```
+
+Every report includes `summary.trustBoundary`, `summary.identity`, and
+`summary.symlinks`. ASG047 is a wording check: it verifies the boundary
+is stated, not that the agent will honor it at runtime.
+
 ## Reports
 
 ```bash

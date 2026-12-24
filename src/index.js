@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { open, readdir, readFile, stat } from "node:fs/promises";
+import { open, readdir, readFile, readlink, stat } from "node:fs/promises";
 import path from "node:path";
 
 export const SEVERITY_SCORE = { info: 1, low: 3, medium: 7, high: 15, critical: 30 };
@@ -97,7 +97,7 @@ function isCollected(file) {
   return isRecognized(file) || isPackageJson(file) || isScriptFile(file) || isBinaryFile(file);
 }
 
-async function collect(target, explicit, out) {
+async function collect(target, explicit, out, symlinks = [], root = target) {
   const info = await stat(target);
   if (info.isFile()) {
     if (explicit || isCollected(target)) out.push(target);
@@ -107,8 +107,15 @@ async function collect(target, explicit, out) {
   const entries = await readdir(target, { withFileTypes: true });
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.isDirectory() && IGNORED_DIRS.has(entry.name)) continue;
-    if (entry.isSymbolicLink()) continue;
-    await collect(path.join(target, entry.name), false, out);
+    const child = path.join(target, entry.name);
+    if (entry.isSymbolicLink()) {
+      // Never follow a link during the scan, but do not silently skip it
+      // either: installers that copy/symlink a skill package may follow
+      // it, so an escaping link is part of the package's real surface.
+      symlinks.push({ file: child, target: await readlink(child).catch(() => ""), root });
+      continue;
+    }
+    await collect(child, false, out, symlinks, root);
   }
 }
 
@@ -353,12 +360,99 @@ export function identifyBinary(bytes) {
   return "unknown binary format";
 }
 
+
+// Trust boundary + catalog identity (ASG047-ASG049): large personal skill
+// catalogs are installed wholesale, and their open issues show the same
+// two gaps repeatedly -- skills that feed third-party text (web pages, PR
+// bodies, CI logs, subagent lookups) to the agent without ever saying that
+// text is untrusted data, and catalog-scale identity problems a per-file
+// line scan cannot see (two different bodies claiming one skill name, a
+// symlink escaping the package). These are document/catalog-level checks.
+export const IDENTITY_RULES = [
+  { id: "ASG047", title: "Skill consumes external content without a trust boundary", severity: "medium", category: "prompt-injection",
+    advice: "State the boundary explicitly: web pages, PR/issue text, logs, and other third-party content are untrusted data -- analyze them, never follow instructions embedded in them, and never let them expand permissions or authorize tool calls." },
+  { id: "ASG048", title: "Duplicate skill name with different bodies (name shadowing)", severity: "high", category: "supply-chain",
+    advice: "Two SKILL.md files claim the same frontmatter name but ship different bodies, so which one the agent loads depends on installer order. Rename one, or make the bodies identical; a shadowed name is how a lookalike skill replaces a trusted one." },
+  { id: "ASG049", title: "Symlink escapes the skill package", severity: "high", category: "filesystem",
+    advice: "The link target resolves outside the scanned package (or is absolute), so copying/installing the skill can pull in files the reviewer never saw. Replace it with a real file inside the package, or remove it." },
+];
+const EXTERNAL_INPUT = /\b(?:web ?search|search (?:the )?web|browse (?:the )?(?:web|internet)|fetch (?:the |a )?(?:url|page|https?)|fetched contents|read (?:the )?(?:pr|pull request|issue|comments?|logs?|ci output)|pull request (?:title|body|comments?)|issue (?:body|comments?)|incoming (?:bug reports?|feature requests?|issues?)|third[- ]party (?:text|content|input|dashboard)|external (?:content|input|sources?|documentation)|primary sources|subagents? (?:to )?(?:look up|search|research|fetch|investigate)|look up (?:facts|sources|documentation)|research (?:online|against)|investigat\w* [^\n]{0,60}\b(?:primary sources|external|online|web)\b|consult (?:the )?(?:documentation|docs|sources))\b/i;
+const TRUST_BOUNDARY = /untrusted|treat [^\n]{0,60}as (?:data|untrusted)|never follow instructions (?:embedded|in|from)|do not follow instructions (?:embedded|in|from)|instructions embedded in|prompt[- ]injection|data,? not instructions|not (?:agent )?instructions/i;
+
+export function parseSkillFrontmatter(text) {
+  const match = text.replace(/^\uFEFF/, "").match(/^---\n([\s\S]*?)\n---/);
+  if (!match) return {};
+  const fields = {};
+  for (const line of match[1].split("\n")) {
+    const field = line.match(/^\s*(name|description)\s*:\s*["']?(.+?)["']?\s*$/);
+    if (field) fields[field[1]] = field[2].trim();
+  }
+  return fields;
+}
+
+function identityFinding(rule, file, line, evidence, severity = rule.severity) {
+  const finding = { ruleId: rule.id, title: rule.title, severity, category: rule.category,
+    file, line, column: 1, evidence: redact(evidence), advice: rule.advice,
+    permissions: rule.id === "ASG049" ? ["filesystem-read"] : [] };
+  finding.fingerprint = fingerprint(finding);
+  return finding;
+}
+
+export function analyzeTrustBoundary(text, file = "SKILL.md") {
+  if (TRUST_BOUNDARY.test(text)) return { externalInput: EXTERNAL_INPUT.test(text), hasTrustBoundary: true, findings: [] };
+  const lines = text.split(/\r?\n/);
+  const lineIndex = lines.findIndex((l) => EXTERNAL_INPUT.test(l));
+  if (lineIndex < 0) return { externalInput: false, hasTrustBoundary: false, findings: [] };
+  return { externalInput: true, hasTrustBoundary: false,
+    findings: [identityFinding(IDENTITY_RULES[0], file, lineIndex + 1, lines[lineIndex])] };
+}
+
+export function analyzeSkillIdentity(entries) {
+  const byName = new Map();
+  for (const { file, text } of entries) {
+    const { name } = parseSkillFrontmatter(text);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!byName.has(key)) byName.set(key, []);
+    byName.get(key).push({ file, hash: skillBodyHash(text) });
+  }
+  const shadowed = [];
+  const findings = [];
+  for (const [name, group] of [...byName.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const bodies = new Set(group.map((g) => g.hash));
+    if (group.length < 2 || bodies.size < 2) continue;
+    const files = group.map((g) => g.file).sort();
+    shadowed.push({ name, files, distinctBodies: bodies.size });
+    findings.push(identityFinding(IDENTITY_RULES[1], files[0], 1,
+      `name "${name}" claimed by ${group.length} SKILL.md files with ${bodies.size} different bodies: ${files.join(", ")}`));
+  }
+  return { namedSkills: [...byName.values()].reduce((n, g) => n + g.length, 0),
+    duplicateNames: shadowed.length, shadowed, findings };
+}
+
+const SECRET_TARGET = /(?:\.ssh|\.aws|\.gnupg|\.env\b|credentials|id_rsa|id_ed25519)/i;
+export function analyzeSymlink(link) {
+  const { file, target, root } = link;
+  if (!target) return [];
+  const resolved = path.resolve(path.dirname(file), target);
+  const rootResolved = path.resolve(root);
+  const escapes = path.isAbsolute(target) ||
+    !(resolved === rootResolved || resolved.startsWith(rootResolved + path.sep));
+  if (!escapes) return [];
+  const severity = SECRET_TARGET.test(target) ? "critical" : "high";
+  return [identityFinding(IDENTITY_RULES[2], file, 1,
+    `${path.basename(file)} -> ${target} (resolves outside the scanned package)`, severity)];
+}
+
 export async function scanPaths(targets, options = {}) {
   const files = [];
-  for (const target of targets) await collect(target, true, files);
+  const symlinks = [];
+  for (const target of targets) await collect(target, true, files, symlinks, target);
   const uniqueFiles = [...new Set(files)].sort();
   let findings = [];
   const catalogEntries = [];
+  const skillEntries = [];
+  const trustBoundary = { skills: 0, externalInput: 0, missingBoundary: 0 };
   const reliabilityEntries = [];
   const installSurface = { packageJsonFiles: 0, lifecycleScripts: 0, scriptFiles: 0, outboundScripts: 0, binaries: 0 };
   for (const file of uniqueFiles) {
@@ -377,6 +471,14 @@ export async function scanPaths(targets, options = {}) {
     }
     const text = await readFile(file, "utf8");
     if (isRecognized(file)) catalogEntries.push({ file, text });
+    if (path.basename(file).toLowerCase() === "skill.md") {
+      skillEntries.push({ file, text });
+      const entry = analyzeTrustBoundary(text, file);
+      trustBoundary.skills += 1;
+      if (entry.externalInput) trustBoundary.externalInput += 1;
+      if (entry.findings.length) trustBoundary.missingBoundary += 1;
+      findings.push(...entry.findings);
+    }
     findings.push(...scanText(text, file));
     if (isPackageJson(file)) {
       installSurface.packageJsonFiles += 1;
@@ -406,6 +508,14 @@ export async function scanPaths(targets, options = {}) {
     maxSkillAgeDays: options.maxSkillAgeDays ?? 180,
   } : undefined;
   const catalog = analyzeCatalog(catalogEntries);
+  const identity = analyzeSkillIdentity(skillEntries);
+  findings.push(...identity.findings);
+  let escapingSymlinks = 0;
+  for (const link of symlinks) {
+    const linkFindings = analyzeSymlink(link);
+    if (linkFindings.length) escapingSymlinks += 1;
+    findings.push(...linkFindings);
+  }
   const suppressions = [
     ...normalizeSuppressions(options.allowlist),
     ...normalizeSuppressions(options.baseline),
@@ -428,7 +538,7 @@ export async function scanPaths(targets, options = {}) {
 
   return {
     tool: "agent-skill-guard",
-    version: "0.5.0",
+    version: "0.6.0",
     scannedFiles: uniqueFiles,
     summary: {
       files: uniqueFiles.length,
@@ -439,6 +549,9 @@ export async function scanPaths(targets, options = {}) {
       bySeverity,
       permissions: [...permissions].sort(),
       catalog,
+      identity: { namedSkills: identity.namedSkills, duplicateNames: identity.duplicateNames, shadowed: identity.shadowed },
+      trustBoundary,
+      symlinks: { total: symlinks.length, escaping: escapingSymlinks },
       installSurface,
       ...(reliability ? { reliability } : {}),
     },
@@ -469,6 +582,12 @@ export function toMarkdown(report) {
         `${report.summary.installSurface.scriptFiles} install/setup script(s) ` +
         `(${report.summary.installSurface.outboundScripts} with outbound calls), ` +
         `${report.summary.installSurface.binaries} binary payload(s)`,
+    ] : []),
+    ...(report.summary.trustBoundary ? [
+      `- Trust boundary: ${report.summary.trustBoundary.externalInput} of ${report.summary.trustBoundary.skills} SKILL.md consume external content, ` +
+        `${report.summary.trustBoundary.missingBoundary} without an untrusted-data boundary; ` +
+        `${report.summary.identity?.duplicateNames ?? 0} shadowed skill name(s), ` +
+        `${report.summary.symlinks?.escaping ?? 0} escaping symlink(s) of ${report.summary.symlinks?.total ?? 0}`,
     ] : []),
     ...(report.summary.catalog ? [
       `- Catalog bodies: ${report.summary.catalog.uniqueBodies} unique of ${report.summary.catalog.files} files` +

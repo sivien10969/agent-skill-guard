@@ -2,7 +2,7 @@
   "bin": {
     "agent-skill-guard": "./src/cli.js"
   },
-  "description": "Static security scanner for AI agent skills, instructions, hooks, and MCP configurations, with install-surface audit (lifecycle scripts, install-script outbound calls, binary payloads), content-hash catalog dedup and opt-in skill reliability lint.",
+  "description": "Static security scanner for AI agent skills, instructions, hooks, and MCP configurations, with install-surface audit (lifecycle scripts, install-script outbound calls, binary payloads), external-content trust-boundary and skill-name shadowing checks, escaping-symlink detection, content-hash catalog dedup and opt-in skill reliability lint.",
   "engines": {
     "node": ">=20"
   },
@@ -28,8 +28,9 @@
     "test": "node --test",
     "scan:catalog": "node ./src/cli.js examples/catalog --format markdown --fail-on never",
     "scan:reliability": "node ./src/cli.js examples/reliability --format markdown --fail-on never --check-reliability --now 2026-12-23",
-    "scan:install-surface": "node ./src/cli.js examples/install-surface --format markdown --fail-on never"
+    "scan:install-surface": "node ./src/cli.js examples/install-surface --format markdown --fail-on never",
+    "scan:catalog-identity": "node ./src/cli.js examples/catalog-identity --format markdown --fail-on never"
   },
   "type": "module",
-  "version": "0.5.0"
+  "version": "0.6.0"
 }

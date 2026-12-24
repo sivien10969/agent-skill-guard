@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.0 - 2026-12-24
+
+- Trust-boundary and catalog-identity audit (ASG047-ASG049): ASG047 flags
+  a `SKILL.md` that consumes external content (web search, fetched pages,
+  PR/issue text, CI logs, primary-source/subagent research) without
+  stating an untrusted-data boundary; ASG048 flags duplicate frontmatter
+  skill names shipping different bodies (name shadowing; identical-body
+  copies pass); ASG049 flags symlinks resolving outside the scanned
+  package or absolute (critical for credential targets), reported and
+  never followed — previously symlinks were silently skipped. Reports
+  gain `summary.trustBoundary`, `summary.identity`, `summary.symlinks`.
+- New `examples/catalog-identity/` fixture (trusted/lookalike same-name
+  pair plus a PR reviewer without a trust boundary) and
+  `npm run scan:catalog-identity`. Tests 22/22.
+
 ## 0.5.0 - 2026-12-24
 
 - Install-surface audit (ASG043-ASG046): directory scans now also collect
