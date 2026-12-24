@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 - 2026-12-24
+
+- Install-surface audit (ASG043-ASG046): directory scans now also collect
+  `package.json`, install/setup scripts (under `scripts/`, or named
+  `install*`/`setup*`/`bootstrap*`), and binary payloads by extension.
+  ASG043 lifecycle script (medium; high when it fetches/pipes/evals),
+  ASG044 outbound network call from an install script, ASG045 binary
+  payload identified by magic bytes and size (never decoded or executed),
+  ASG046 secret/environment read plus outbound call in one install script
+  (critical, cross-line). Reports gain `summary.installSurface`; catalog
+  dedup now counts instruction files only.
+- New `examples/install-surface/` fixture (clean SKILL.md, postinstall
+  hook, token-reading setup script) and `npm run scan:install-surface`.
+
 ## 0.4.0 - 2026-12-23
 
 - Opt-in skill reliability lint (`--check-reliability`, library option

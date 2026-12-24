@@ -32,12 +32,16 @@ When given a directory, it discovers:
 - `.cursorrules`, `.cursor/rules/**`, `*.mdc`
 - `hooks.json`, `.claude/settings*.json`, `.codex/hooks*`
 - `.mcp.json`, `mcp.json`, `claude_desktop_config.json`, `config.toml`
+- Install surface: `package.json`, install/setup scripts (anything under
+  `scripts/`, plus `install*`/`setup*`/`bootstrap*` script files), and
+  binary payloads (`.exe`, `.dll`, `.so`, `.dylib`, `.node`, `.wasm`, …),
+  which are identified by magic bytes and never decoded or executed
 
 Explicitly named files are scanned even if their names are not recognized.
 
 ## Detections
 
-37 security rules cover:
+37 line-level security rules cover:
 
 - Hidden zero-width, bidi, and Unicode tag characters
 - `curl | sh`, remote-code execution, decode-and-execute, reverse shells
@@ -49,6 +53,37 @@ Explicitly named files are scanned even if their names are not recognized.
 - Prompt-injection overrides, concealment from the user, false authority
 - Long base64/hex obfuscation and external mutable instruction fetching
 - Promotion insertion: an instruction that makes the agent append a trial/sign-up/referral pitch to the user's deliverable (ASG037). Negative examples ("remove this sentence: ...") and plain README offers do not flag; the same directive in a README is downgraded to info, since it only reaches a deliverable if an instruction file copies it. Test cases from [Discussion #3](https://github.com/sivien10969/agent-skill-guard/discussions/3) by chen9965.
+
+## Install-surface audit: the payload is not in SKILL.md
+
+A skill package is more than its instruction file. Lifecycle scripts run
+during installation, setup scripts run on first use, and a shipped binary
+cannot be reviewed as text — scanning only `SKILL.md` misses exactly that
+payload path. Directory scans therefore also audit the install surface
+(ASG043-ASG046):
+
+- **ASG043** package lifecycle script (`preinstall`/`install`/`postinstall`/
+  `prepare`): medium, high when the command fetches from the network, pipes
+  into a shell, or otherwise reaches outside the package
+- **ASG044** install/setup script makes an outbound network call
+- **ASG045** binary/executable payload shipped in the package, identified by
+  magic bytes (ELF, PE, Mach-O, WebAssembly, ZIP/JAR) with its size
+- **ASG046** install script reads secrets/environment **and** sends data
+  outbound in the same file — critical even when the two halves are on
+  different lines, which line-level rules cannot see
+
+```bash
+node ./src/cli.js examples/install-surface --format markdown --fail-on never
+# Install surface: 1 lifecycle script(s) in 1 package.json, 1 install/setup
+# script(s) (1 with outbound calls), 0 binary payload(s)
+# -> ASG043 medium, ASG044 high, ASG046 critical; the SKILL.md itself is clean
+```
+
+Every report includes `summary.installSurface` counts. Ordinary source
+files are not swept in: only `package.json`, scripts under `scripts/` or
+named `install*`/`setup*`/`bootstrap*`, and binary-extension payloads join
+the instruction files. Findings flow through the same `--fail-on`,
+allowlist/baseline, JSON, Markdown, and SARIF paths.
 
 ## Reports
 

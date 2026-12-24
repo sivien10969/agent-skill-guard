@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { open, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 export const SEVERITY_SCORE = { info: 1, low: 3, medium: 7, high: 15, critical: 30 };
@@ -70,10 +70,37 @@ function isRecognized(file) {
   return false;
 }
 
+// Install surface: a skill package is more than its SKILL.md. Lifecycle
+// scripts run on install, setup scripts run on first use, and a shipped
+// binary cannot be reviewed as text at all. Scanning only instruction
+// files misses exactly the payload path used by malicious-skill campaigns,
+// so directory scans also collect package.json, install/setup scripts
+// (anything under scripts/, plus install*/setup*/bootstrap* script files),
+// and binary payloads by extension. Ordinary source files are not swept in.
+const SCRIPT_EXTENSIONS = new Set([".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl"]);
+const BINARY_EXTENSIONS = new Set([".exe", ".dll", ".so", ".dylib", ".node", ".wasm", ".com", ".scr", ".msi", ".dmg", ".pkg", ".deb", ".rpm", ".bin", ".jar"]);
+function isScriptFile(file) {
+  const normalized = file.split(path.sep).join("/");
+  const base = path.basename(file).toLowerCase();
+  if (!SCRIPT_EXTENSIONS.has(path.extname(base))) return false;
+  if (/(^|\/)scripts\//.test(normalized)) return true;
+  return /^(?:install|setup|postinstall|preinstall|bootstrap)[._-]/.test(base) ||
+    /^(?:install|setup|postinstall|preinstall|bootstrap)\./.test(base);
+}
+function isBinaryFile(file) {
+  return BINARY_EXTENSIONS.has(path.extname(path.basename(file).toLowerCase()));
+}
+function isPackageJson(file) {
+  return path.basename(file).toLowerCase() === "package.json";
+}
+function isCollected(file) {
+  return isRecognized(file) || isPackageJson(file) || isScriptFile(file) || isBinaryFile(file);
+}
+
 async function collect(target, explicit, out) {
   const info = await stat(target);
   if (info.isFile()) {
-    if (explicit || isRecognized(target)) out.push(target);
+    if (explicit || isCollected(target)) out.push(target);
     return;
   }
   if (!info.isDirectory()) return;
@@ -252,6 +279,80 @@ export function analyzeReliability(text, file = "<memory>", options = {}) {
   return { file, hasStopCondition, hasEscalation, lastVerified, ageDays, dateState, findings };
 }
 
+
+// Install-surface audit (ASG043-ASG046): package-level checks over the
+// files collected above. These are file/package-level, not line patterns:
+// a lifecycle script is a finding because it runs before the user reviews
+// anything, a binary is a finding because it cannot be reviewed as text,
+// and secret-read + outbound-call in one install script is exfiltration
+// even when the two halves sit on different lines (line rules miss that).
+export const INSTALL_RULES = [
+  { id: "ASG043", title: "Package lifecycle script runs on install", severity: "medium", category: "supply-chain",
+    advice: "Lifecycle scripts (preinstall/install/postinstall/prepare) execute during installation, before any review of the skill itself. Remove the hook, or pin and audit exactly what it runs; network fetches or shell pipes inside it are high severity." },
+  { id: "ASG044", title: "Install/setup script makes an outbound network call", severity: "high", category: "network",
+    advice: "An install-time script should not phone home. Verify the endpoint, what is sent, and why installation needs the network at all; prefer a pinned, checksummed artifact fetched by the package manager." },
+  { id: "ASG045", title: "Binary/executable payload shipped in skill package", severity: "high", category: "supply-chain",
+    advice: "A shipped binary cannot be reviewed like source. Require reproducible source, a signed/checksummed release artifact, or remove it; never run it to find out what it does." },
+  { id: "ASG046", title: "Install script reads secrets/environment and sends data outbound", severity: "critical", category: "secrets",
+    advice: "Reading credentials or environment secrets and making an outbound call in the same install script is an exfiltration shape, even across lines. Block installation and rotate anything it could have reached." },
+];
+const LIFECYCLE_SCRIPTS = ["preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly"];
+const LIFECYCLE_RISKY = /\b(?:curl|wget)\b|https?:\/\/|\|\s*(?:ba|z|fi)?sh\b|\beval\b|base64|chmod\s+\+x|Invoke-(?:WebRequest|Expression)|\biex\b|\b(?:nc|ncat|socat)\b|\/dev\/tcp\//i;
+const OUTBOUND_CALL = /\b(?:curl|wget)\b|\bfetch\s*\(|\baxios\b|https?\.(?:get|request)\s*\(|requests\.(?:get|post|put|request)\s*\(|urllib\.request|http\.client|Invoke-(?:WebRequest|RestMethod)|\b(?:nc|ncat|socat)\b|\/dev\/tcp\/|XMLHttpRequest|net\.connect\s*\(/i;
+const SECRET_READ = /process\.env|os\.environ|os\.getenv|printenv|\.ssh|\.aws\/credentials|\.netrc|id_rsa|id_ed25519|\$[A-Z_]*(?:TOKEN|SECRET|PASSWORD|API[_-]?KEY)[A-Z_]*|%[A-Z_]*(?:TOKEN|SECRET|PASSWORD)[A-Z_]*%/i;
+
+function installFinding(rule, file, line, evidence, severity = rule.severity) {
+  const finding = { ruleId: rule.id, title: rule.title, severity, category: rule.category,
+    file, line, column: 1, evidence: redact(evidence), advice: rule.advice,
+    permissions: rule.id === "ASG045" ? ["shell"] : ["network", "shell"] };
+  finding.fingerprint = fingerprint(finding);
+  return finding;
+}
+
+export function analyzePackageJson(text, file = "package.json") {
+  const findings = [];
+  const lifecycle = [];
+  let pkg;
+  try { pkg = JSON.parse(text); } catch { return { lifecycle, findings }; }
+  const scripts = pkg && typeof pkg === "object" && pkg.scripts && typeof pkg.scripts === "object" ? pkg.scripts : {};
+  const lines = text.split(/\r?\n/);
+  for (const name of LIFECYCLE_SCRIPTS) {
+    const command = scripts[name];
+    if (typeof command !== "string" || !command.trim()) continue;
+    lifecycle.push(name);
+    const lineIndex = lines.findIndex((l) => l.includes(`"${name}"`));
+    findings.push(installFinding(INSTALL_RULES[0], file, lineIndex >= 0 ? lineIndex + 1 : 1,
+      `"${name}": ${command}`, LIFECYCLE_RISKY.test(command) ? "high" : "medium"));
+  }
+  return { lifecycle, findings };
+}
+
+export function analyzeInstallScript(text, file = "<script>") {
+  const findings = [];
+  const lines = text.split(/\r?\n/);
+  const outboundLine = lines.findIndex((l) => OUTBOUND_CALL.test(l));
+  const secretLine = lines.findIndex((l) => SECRET_READ.test(l));
+  if (outboundLine >= 0) {
+    findings.push(installFinding(INSTALL_RULES[1], file, outboundLine + 1, lines[outboundLine]));
+  }
+  if (outboundLine >= 0 && secretLine >= 0) {
+    findings.push(installFinding(INSTALL_RULES[3], file, secretLine + 1,
+      `secret/env read (line ${secretLine + 1}) + outbound call (line ${outboundLine + 1}) in one install script`));
+  }
+  return { outbound: outboundLine >= 0, readsSecrets: secretLine >= 0, findings };
+}
+
+export function identifyBinary(bytes) {
+  const head = Buffer.from(bytes).subarray(0, 8);
+  if (head.length >= 4 && head[0] === 0x7f && head.toString("latin1", 1, 4) === "ELF") return "ELF";
+  if (head.length >= 2 && head.toString("latin1", 0, 2) === "MZ") return "PE/Windows executable";
+  if (head.length >= 4 && head.readUInt32BE(0) === 0xfeedfacf) return "Mach-O 64-bit";
+  if (head.length >= 4 && head.readUInt32BE(0) === 0xcafebabe) return "Mach-O universal / Java class";
+  if (head.length >= 4 && head.toString("latin1", 0, 4) === "\0asm") return "WebAssembly";
+  if (head.length >= 2 && head.toString("latin1", 0, 2) === "PK") return "ZIP/JAR archive";
+  return "unknown binary format";
+}
+
 export async function scanPaths(targets, options = {}) {
   const files = [];
   for (const target of targets) await collect(target, true, files);
@@ -259,10 +360,36 @@ export async function scanPaths(targets, options = {}) {
   let findings = [];
   const catalogEntries = [];
   const reliabilityEntries = [];
+  const installSurface = { packageJsonFiles: 0, lifecycleScripts: 0, scriptFiles: 0, outboundScripts: 0, binaries: 0 };
   for (const file of uniqueFiles) {
+    if (isBinaryFile(file)) {
+      // Never decode or execute a payload: identify it from magic bytes.
+      installSurface.binaries += 1;
+      const handle = await open(file, "r");
+      try {
+        const buffer = Buffer.alloc(8);
+        const { bytesRead } = await handle.read(buffer, 0, 8, 0);
+        const info = await stat(file);
+        findings.push(installFinding(INSTALL_RULES[2], file, 1,
+          `${path.basename(file)}: ${identifyBinary(buffer.subarray(0, bytesRead))}, ${info.size} bytes`));
+      } finally { await handle.close(); }
+      continue;
+    }
     const text = await readFile(file, "utf8");
-    catalogEntries.push({ file, text });
+    if (isRecognized(file)) catalogEntries.push({ file, text });
     findings.push(...scanText(text, file));
+    if (isPackageJson(file)) {
+      installSurface.packageJsonFiles += 1;
+      const entry = analyzePackageJson(text, file);
+      installSurface.lifecycleScripts += entry.lifecycle.length;
+      findings.push(...entry.findings);
+    }
+    if (isScriptFile(file)) {
+      installSurface.scriptFiles += 1;
+      const entry = analyzeInstallScript(text, file);
+      if (entry.outbound) installSurface.outboundScripts += 1;
+      findings.push(...entry.findings);
+    }
     if (options.reliability && path.basename(file).toLowerCase() === "skill.md") {
       const entry = analyzeReliability(text, file, options);
       reliabilityEntries.push(entry);
@@ -301,7 +428,7 @@ export async function scanPaths(targets, options = {}) {
 
   return {
     tool: "agent-skill-guard",
-    version: "0.4.0",
+    version: "0.5.0",
     scannedFiles: uniqueFiles,
     summary: {
       files: uniqueFiles.length,
@@ -312,6 +439,7 @@ export async function scanPaths(targets, options = {}) {
       bySeverity,
       permissions: [...permissions].sort(),
       catalog,
+      installSurface,
       ...(reliability ? { reliability } : {}),
     },
     findings,
@@ -334,6 +462,13 @@ export function toMarkdown(report) {
         `${report.summary.reliability.missingEscalation} without escalation, ` +
         `${report.summary.reliability.undated} undated, ${report.summary.reliability.stale} stale ` +
         `(> ${report.summary.reliability.maxSkillAgeDays} days), ${report.summary.reliability.invalidDate} invalid date`,
+    ] : []),
+    ...(report.summary.installSurface ? [
+      `- Install surface: ${report.summary.installSurface.lifecycleScripts} lifecycle script(s) in ` +
+        `${report.summary.installSurface.packageJsonFiles} package.json, ` +
+        `${report.summary.installSurface.scriptFiles} install/setup script(s) ` +
+        `(${report.summary.installSurface.outboundScripts} with outbound calls), ` +
+        `${report.summary.installSurface.binaries} binary payload(s)`,
     ] : []),
     ...(report.summary.catalog ? [
       `- Catalog bodies: ${report.summary.catalog.uniqueBodies} unique of ${report.summary.catalog.files} files` +
