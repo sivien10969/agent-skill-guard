@@ -115,6 +115,22 @@ Every report includes `summary.trustBoundary`, `summary.identity`, and
 `summary.symlinks`. ASG047 is a wording check: it verifies the boundary
 is stated, not that the agent will honor it at runtime.
 
+## Bundled-loader audit (ASG050-ASG051)
+
+The December 2026 skills.sh campaign hid its loader in three scanner
+blind spots at once: a front-matter directive telling the agent to run a
+shipped script, that script importing a helper inside the skill's own
+`node_modules`, and the helper carrying an opaque base64 payload.
+
+- **ASG050** (critical) `SKILL.md` front matter instructs running a
+  bundled script on install/first use
+- **ASG051** a referenced helper inside the package's own
+  `node_modules` carries a long base64 blob, decode-and-execute, or
+  self-overwrite (critical when signals combine); referenced helpers
+  are followed one level and scanned, never executed
+- `.mjs`/`.cjs` files are always collected as script surface, whatever
+  they are named
+
 ## Reports
 
 ```bash

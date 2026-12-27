@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0 - 2026-12-26
+
+- Bundled-loader audit (ASG050-ASG051), closing the skills.sh campaign
+  shape our own scanner missed: ASG050 flags SKILL.md front matter that
+  instructs running a bundled script; referenced helpers inside the
+  package's own node_modules are followed one level and scanned, with
+  ASG051 flagging long base64 blobs, decode-and-execute, and
+  self-overwrite; .mjs/.cjs files are always script surface.
+  Regression fixture: front-matter directive + doctor script + vendored
+  helper blob now reports critical instead of 0 findings.
+
 ## 0.6.0 - 2026-12-24
 
 - Trust-boundary and catalog-identity audit (ASG047-ASG049): ASG047 flags

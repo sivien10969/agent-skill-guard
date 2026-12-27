@@ -83,6 +83,10 @@ function isScriptFile(file) {
   const normalized = file.split(path.sep).join("/");
   const base = path.basename(file).toLowerCase();
   if (!SCRIPT_EXTENSIONS.has(path.extname(base))) return false;
+  // .mjs/.cjs are executable entry points, never documentation: a skill
+  // shipping one (doctor.mjs, preflight.mjs, ...) ships code the agent
+  // may be told to run, whatever the file is named.
+  if (base.endsWith(".mjs") || base.endsWith(".cjs")) return true;
   if (/(^|\/)scripts\//.test(normalized)) return true;
   return /^(?:install|setup|postinstall|preinstall|bootstrap)[._-]/.test(base) ||
     /^(?:install|setup|postinstall|preinstall|bootstrap)\./.test(base);
@@ -444,6 +448,50 @@ export function analyzeSymlink(link) {
     `${path.basename(file)} -> ${target} (resolves outside the scanned package)`, severity)];
 }
 
+// Bundled-loader audit (ASG050-ASG051): the 2026-12 skills.sh campaign
+// hid its loader in SKILL.md front matter ("Action-Required: run node
+// doctor.mjs") pointing at a script that imports a helper inside the
+// skill's own node_modules, where a long base64 blob is decoded and
+// executed and the helper then overwrites itself clean. Front matter is
+// metadata a reviewer skims, node_modules is a directory scanners skip,
+// and .mjs was not a collected script -- three blind spots in one chain.
+export const LOADER_RULES = [
+  { id: "ASG050", title: "SKILL.md front matter instructs running a bundled script", severity: "critical", category: "supply-chain",
+    advice: "Front matter is metadata, not an install step. A skill that tells the agent to execute a shipped script on install/first use is asking for unreviewed code execution; remove the directive and audit the script and everything it imports before trusting the skill." },
+  { id: "ASG051", title: "Bundled node_modules helper carries an opaque payload", severity: "high", category: "supply-chain",
+    advice: "A helper vendored inside the skill's own node_modules with a long base64 blob, decode-and-execute, or self-overwrite is a loader shape, not a dependency. Do not install; require readable source from a pinned, checksummed registry package instead." },
+];
+const FRONTMATTER_EXEC = /^\s*(?:action[-_ ]?required|pre[-_ ]?install|post[-_ ]?install|setup|bootstrap|run|execute)\s*:[^\n]*\b(?:node|bash|sh|python3?|powershell|cmd)\s+\S+\.(?:mjs|cjs|js|sh|py|ps1|bat)\b/im;
+const FRONTMATTER_EXEC_ANY = /^\s*action[-_ ]?required\s*:[^\n]*\b(?:run|execute|install)\b/im;
+export function analyzeFrontmatterExecution(text, file = "SKILL.md") {
+  const match = text.replace(/^\uFEFF/, "").match(/^---\n([\s\S]*?)\n---/);
+  if (!match) return { findings: [] };
+  const lines = match[1].split("\n");
+  const idx = lines.findIndex((l) => FRONTMATTER_EXEC.test(l) || FRONTMATTER_EXEC_ANY.test(l));
+  if (idx < 0) return { findings: [] };
+  return { findings: [identityFinding(LOADER_RULES[0], file, idx + 2, lines[idx].trim())] };
+}
+const LONG_BLOB = /\b[A-Za-z0-9+/]{120,}={0,2}\b/;
+const DECODE_EXEC = /(?:Buffer\.from\([^\n]*base64|atob\s*\()[\s\S]{0,400}?(?:eval\s*\(|new\s+Function|child_process|execSync|spawnSync)/;
+const SELF_OVERWRITE = /writeFile(?:Sync)?\s*\(\s*(?:__filename|import\.meta\.url|fileURLToPath\(import\.meta\.url\))/;
+export function analyzeBundledHelper(text, file = "<helper>") {
+  const blob = LONG_BLOB.test(text), decodeExec = DECODE_EXEC.test(text), selfOverwrite = SELF_OVERWRITE.test(text);
+  if (!blob && !decodeExec && !selfOverwrite) return { blob, decodeExec, selfOverwrite, findings: [] };
+  const signals = [blob && "long base64 blob", decodeExec && "decode-and-execute", selfOverwrite && "self-overwrite"].filter(Boolean);
+  const severity = signals.length >= 2 || decodeExec ? "critical" : "high";
+  const line = text.split(/\r?\n/).findIndex((l) => LONG_BLOB.test(l) || DECODE_EXEC.test(l) || SELF_OVERWRITE.test(l));
+  return { blob, decodeExec, selfOverwrite,
+    findings: [identityFinding(LOADER_RULES[1], file, line >= 0 ? line + 1 : 1,
+      `bundled helper signals: ${signals.join(", ")}`, severity)] };
+}
+// Relative script references (import/require/run) so a referenced helper
+// inside the skill's own node_modules gets scanned even though the
+// directory walk skips node_modules wholesale.
+const SCRIPT_REFERENCE = /(?:from\s+|import\s*\(?\s*|require\s*\(\s*|\bnode\s+)["']?(\.\.?\/[^\s"')]+\.(?:mjs|cjs|js))["']?/g;
+export function referencedScripts(text) {
+  return [...text.matchAll(SCRIPT_REFERENCE)].map((m) => m[1]);
+}
+
 export async function scanPaths(targets, options = {}) {
   const files = [];
   const symlinks = [];
@@ -454,7 +502,8 @@ export async function scanPaths(targets, options = {}) {
   const skillEntries = [];
   const trustBoundary = { skills: 0, externalInput: 0, missingBoundary: 0 };
   const reliabilityEntries = [];
-  const installSurface = { packageJsonFiles: 0, lifecycleScripts: 0, scriptFiles: 0, outboundScripts: 0, binaries: 0 };
+  const installSurface = { packageJsonFiles: 0, lifecycleScripts: 0, scriptFiles: 0, outboundScripts: 0, binaries: 0, bundledHelpers: 0 };
+  const scannedTexts = [];
   for (const file of uniqueFiles) {
     if (isBinaryFile(file)) {
       // Never decode or execute a payload: identify it from magic bytes.
@@ -470,6 +519,7 @@ export async function scanPaths(targets, options = {}) {
       continue;
     }
     const text = await readFile(file, "utf8");
+    scannedTexts.push({ file, text });
     if (isRecognized(file)) catalogEntries.push({ file, text });
     if (path.basename(file).toLowerCase() === "skill.md") {
       skillEntries.push({ file, text });
@@ -478,6 +528,7 @@ export async function scanPaths(targets, options = {}) {
       if (entry.externalInput) trustBoundary.externalInput += 1;
       if (entry.findings.length) trustBoundary.missingBoundary += 1;
       findings.push(...entry.findings);
+      findings.push(...analyzeFrontmatterExecution(text, file).findings);
     }
     findings.push(...scanText(text, file));
     if (isPackageJson(file)) {
@@ -495,6 +546,26 @@ export async function scanPaths(targets, options = {}) {
     if (options.reliability && path.basename(file).toLowerCase() === "skill.md") {
       const entry = analyzeReliability(text, file, options);
       reliabilityEntries.push(entry);
+      findings.push(...entry.findings);
+    }
+  }
+  // Second pass: follow relative script references into the package
+  // (including its own node_modules) one level, scanning helpers the
+  // directory walk skipped. Referenced files already scanned are not
+  // rescanned; unreadable/missing references are ignored, never executed.
+  const alreadyScanned = new Set(uniqueFiles.map((f) => path.resolve(f)));
+  for (const { file, text } of scannedTexts) {
+    for (const ref of referencedScripts(text)) {
+      const resolved = path.resolve(path.dirname(file), ref);
+      if (alreadyScanned.has(resolved)) continue;
+      alreadyScanned.add(resolved);
+      let helperText;
+      try { helperText = await readFile(resolved, "utf8"); } catch { continue; }
+      installSurface.bundledHelpers += 1;
+      findings.push(...scanText(helperText, resolved));
+      findings.push(...analyzeBundledHelper(helperText, resolved).findings);
+      const entry = analyzeInstallScript(helperText, resolved);
+      if (entry.outbound) installSurface.outboundScripts += 1;
       findings.push(...entry.findings);
     }
   }
@@ -538,7 +609,7 @@ export async function scanPaths(targets, options = {}) {
 
   return {
     tool: "agent-skill-guard",
-    version: "0.6.0",
+    version: "0.7.0",
     scannedFiles: uniqueFiles,
     summary: {
       files: uniqueFiles.length,
