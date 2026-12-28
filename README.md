@@ -1,8 +1,37 @@
 # Agent Skill Guard
 
-Static security scanner for AI agent skills, instructions, hooks, and MCP configurations.
+[![CI](https://github.com/sivien10969/agent-skill-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/sivien10969/agent-skill-guard/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/%40sivien10969%2Fagent-skill-guard)](https://www.npmjs.com/package/@sivien10969/agent-skill-guard)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](package.json)
+
+**A skill file is not documentation. It is instructions your agent will follow — scan it before you install it.**
+
+**51 rule IDs (ASG001–ASG051) · 24 tests · zero runtime dependencies · runs fully offline, never executes what it scans** — every number below comes from the bundled examples; re-run them yourself.
 
 Agent skills are executable influence: a `SKILL.md`, `AGENTS.md`, Cursor rule, hook, or MCP config can ask an agent to run shell commands, read secrets, call webhooks, or bypass approval. Agent Skill Guard scans those files before installation and reports risky patterns with line numbers, severity, permission inventory, and remediation advice.
+
+## Start here
+
+| You want to… | Run this |
+| --- | --- |
+| Check a skill before installing it | `npx @sivien10969/agent-skill-guard ./my-skill --format markdown` |
+| See it catch something (bundled malicious example: 14 findings, 4 critical) | `node ./src/cli.js examples/malicious --format json --fail-on never` |
+| See a clean pass (bundled safe example: 0 findings, exit 0) | `node ./src/cli.js examples/safe --format markdown` |
+| Gate pull requests in CI | Use the composite GitHub Action in this repo (see [GitHub Action](#github-action)) |
+| Make pre-install scanning your agent's default | Install the companion [`SKILL.md`](SKILL.md) |
+
+## Why not just read the skill yourself?
+
+|  | Reading it yourself | A line-level grep | Agent Skill Guard |
+| --- | --- | --- | --- |
+| Hidden Unicode / bidi / tag characters | Invisible by definition | Only if you already know the codepoints | Flagged with line and column |
+| Payload outside `SKILL.md` (lifecycle scripts, bundled helpers, binaries) | Easy to never open | Misses cross-file halves | Install-surface + bundled-loader audit (ASG043–ASG051) |
+| Promotion insertion into your deliverable | Reads like marketing copy | No pattern for it | ASG037 always blocks in instruction files |
+| Catalog-scale problems (shadowing, duplicate bodies, escaping symlinks) | One file at a time | No catalog view | Identity, dedup, and symlink reports |
+| Verdict you can gate on | Your judgment, unrecorded | Raw matches | Severity, score, fingerprints, SARIF, CI exit codes |
+
+Static scanning has limits — pattern matching can miss novel phrasing and can false-positive on legitimate security tooling. See [Security model and limits](#security-model-and-limits) before treating a clean scan as proof of safety.
 
 ## Quickstart
 
